@@ -1,0 +1,179 @@
+/* =====================================================================
+   SUPPLY CHAIN ANALYTICS — DAX MEASURES (matches SupplyChainDB / 3NF schema)
+   Tables: Customers, Suppliers, Warehouse, Products,
+           Orders, OrderDetails, Shipments,
+           PurchaseOrders, PODetails, Inventory
+   ===================================================================== */
+
+-------------------------------------------------------------------
+-- 0. DATE TABLE — mark as Date Table, relate to Orders[OrderDate]
+--    and PurchaseOrders[OrderDate]
+-------------------------------------------------------------------
+DimDate =
+ADDCOLUMNS (
+    CALENDAR ( DATE(2023,1,1), DATE(2025,12,31) ),
+    "Year", YEAR([Date]),
+    "MonthNum", MONTH([Date]),
+    "MonthName", FORMAT([Date],"MMM"),
+    "YearMonth", FORMAT([Date],"YYYY-MM"),
+    "Quarter", "Q" & FORMAT([Date],"Q")
+)
+
+-------------------------------------------------------------------
+-- 1. EXECUTIVE DASHBOARD
+-------------------------------------------------------------------
+Total Sales =
+CALCULATE ( SUM ( OrderDetails[Revenue] ), Orders[OrderStatus] <> "Cancelled" )
+
+Total Orders =
+CALCULATE ( DISTINCTCOUNT ( Orders[OrderID] ), Orders[OrderStatus] <> "Cancelled" )
+
+Total Profit =
+CALCULATE ( SUM ( OrderDetails[Profit] ), Orders[OrderStatus] <> "Cancelled" )
+
+Total COGS =
+CALCULATE ( SUM ( OrderDetails[COGS] ), Orders[OrderStatus] <> "Cancelled" )
+
+Profit Margin % = DIVIDE ( [Total Profit], [Total Sales] )
+
+Inventory Value = SUMX ( Inventory, Inventory[OnHandQty] * Inventory[UnitCost] )
+
+Inventory Turnover = DIVIDE ( [Total COGS], [Inventory Value] )
+
+Fill Rate % = DIVIDE ( SUM ( Shipments[FullyShipped] ), COUNTROWS ( Shipments ) )
+
+OTIF % = DIVIDE ( SUM ( Shipments[OTIF] ), COUNTROWS ( Shipments ) )
+
+Average Lead Time (Days) = AVERAGE ( PODetails[ActualLeadTimeDays] )
+
+Sales YoY % =
+VAR CurrentSales = [Total Sales]
+VAR PriorYearSales = CALCULATE ( [Total Sales], SAMEPERIODLASTYEAR ( DimDate[Date] ) )
+RETURN DIVIDE ( CurrentSales - PriorYearSales, PriorYearSales )
+
+-------------------------------------------------------------------
+-- 2. INVENTORY ANALYTICS
+-------------------------------------------------------------------
+Current Stock = SUM ( Inventory[OnHandQty] )
+Safety Stock = SUM ( Inventory[SafetyStockUnits] )
+
+Below Safety Stock Flag =
+IF ( [Current Stock] < [Safety Stock], "Below Safety Stock", "OK" )
+
+Stock Coverage Days =
+DIVIDE ( [Current Stock], SUM ( Inventory[AvgDailySalesUnits] ) )
+
+Days Since Last Sale =
+VAR LastSale =
+    CALCULATE ( MAX ( Orders[OrderDate] ), ALLEXCEPT ( Products, Products[ProductID] ) )
+RETURN DATEDIFF ( LastSale, TODAY(), DAY )
+
+Dead / Slow Stock Flag =
+IF (
+    ISBLANK ( CALCULATE ( MAX ( Orders[OrderDate] ) ) ), "Dead Stock",
+    IF ( [Days Since Last Sale] > 180, "Slow Moving", "Active" )
+)
+
+ABC Cumulative Revenue % =
+VAR CurrentRevenue = [Total Sales]
+VAR TotalRevenueAll = CALCULATE ( [Total Sales], ALL ( Products ) )
+VAR RunningTotal =
+    SUMX (
+        FILTER ( ALL ( Products ), CALCULATE ( [Total Sales] ) >= CurrentRevenue ),
+        CALCULATE ( [Total Sales] )
+    )
+RETURN DIVIDE ( RunningTotal, TotalRevenueAll )
+
+ABC Class =
+SWITCH ( TRUE(),
+    [ABC Cumulative Revenue %] <= 0.70, "A",
+    [ABC Cumulative Revenue %] <= 0.90, "B",
+    "C"
+)
+
+EOQ (Units) =
+VAR AnnualDemand = CALCULATE ( SUM ( OrderDetails[Quantity] ), Orders[OrderStatus] <> "Cancelled" )
+VAR OrderingCost = 50
+VAR HoldingCostPerUnit = 0.2 * AVERAGE ( Products[UnitCost] )
+RETURN SQRT ( DIVIDE ( 2 * AnnualDemand * OrderingCost, HoldingCostPerUnit ) )
+
+-------------------------------------------------------------------
+-- 3. PROCUREMENT ANALYTICS
+-------------------------------------------------------------------
+Purchase Value = SUM ( PODetails[TotalValue] )
+
+On Time Delivery % =
+DIVIDE (
+    CALCULATE ( COUNTROWS ( PODetails ), PODetails[OnTimeDelivery] = 1 ),
+    CALCULATE ( COUNTROWS ( PODetails ), PurchaseOrders[Status] = "Received" )
+)
+
+Supplier Lead Time Variance (Days) =
+AVERAGE ( PODetails[ActualLeadTimeDays] ) - AVERAGE ( PODetails[PromisedLeadTimeDays] )
+
+Cost Variance = AVERAGE ( PODetails[ActualUnitCost] ) - AVERAGE ( PODetails[StandardUnitCost] )
+
+Cost Variance % = DIVIDE ( [Cost Variance], AVERAGE ( PODetails[StandardUnitCost] ) )
+
+Top Supplier Rank (by Spend) =
+RANKX ( ALL ( Suppliers[SupplierName] ), CALCULATE ( [Purchase Value] ), , DESC )
+
+Purchase Trend MoM % =
+VAR CurrentValue = [Purchase Value]
+VAR PriorMonth = CALCULATE ( [Purchase Value], DATEADD ( DimDate[Date], -1, MONTH ) )
+RETURN DIVIDE ( CurrentValue - PriorMonth, PriorMonth )
+
+-------------------------------------------------------------------
+-- 4. DEMAND PLANNING
+-------------------------------------------------------------------
+Units Sold = CALCULATE ( SUM ( OrderDetails[Quantity] ), Orders[OrderStatus] <> "Cancelled" )
+
+Moving Avg Forecast (3M) =
+AVERAGEX (
+    DATESINPERIOD ( DimDate[Date], LASTDATE ( DimDate[Date] ), -3, MONTH ),
+    CALCULATE ( [Units Sold] )
+)
+
+Forecast Accuracy (MAPE) =
+VAR Actual = [Units Sold]
+VAR Forecast = [Moving Avg Forecast (3M)]
+RETURN IF ( Actual <> 0, DIVIDE ( ABS ( Actual - Forecast ), Actual ) )
+
+Forecast Accuracy % = 1 - [Forecast Accuracy (MAPE)]
+
+Seasonal Index =
+DIVIDE ( [Total Sales], CALCULATE ( [Total Sales], ALL ( DimDate[MonthNum] ) ) / 12 )
+
+-------------------------------------------------------------------
+-- 5. LOGISTICS DASHBOARD
+-------------------------------------------------------------------
+Avg Delivery Time (Days) =
+AVERAGEX ( Shipments, DATEDIFF ( Shipments[ShipDate], Shipments[ActualDeliveryDate], DAY ) )
+
+Delayed Orders Count = CALCULATE ( COUNTROWS ( Shipments ), Shipments[OnTime] = 0 )
+Delayed Orders % = DIVIDE ( [Delayed Orders Count], COUNTROWS ( Shipments ) )
+
+Total Shipping Cost = SUM ( Shipments[ShippingCost] )
+Avg Shipping Cost per Order = DIVIDE ( [Total Shipping Cost], DISTINCTCOUNT ( Shipments[OrderID] ) )
+
+Warehouse Utilization % =
+DIVIDE ( SUM ( Inventory[OnHandQty] ), SUM ( Warehouse[CapacityUnits] ) )
+
+-------------------------------------------------------------------
+-- RELATIONSHIPS TO SET UP IN POWER BI (Model view)
+-------------------------------------------------------------------
+-- Customers[CustomerID]   1 → * Orders[CustomerID]
+-- Warehouse[WarehouseID]  1 → * Orders[WarehouseID]
+-- Orders[OrderID]         1 → * OrderDetails[OrderID]
+-- Products[ProductID]     1 → * OrderDetails[ProductID]
+-- Orders[OrderID]         1 → * Shipments[OrderID]
+-- Warehouse[WarehouseID]  1 → * Shipments[WarehouseID]
+-- Suppliers[SupplierID]   1 → * Products[SupplierID]
+-- Suppliers[SupplierID]   1 → * PurchaseOrders[SupplierID]
+-- Warehouse[WarehouseID]  1 → * PurchaseOrders[WarehouseID]
+-- PurchaseOrders[PurchaseOrderID] 1 → * PODetails[PurchaseOrderID]
+-- Products[ProductID]     1 → * PODetails[ProductID]
+-- Products[ProductID]     1 → * Inventory[ProductID]
+-- Warehouse[WarehouseID]  1 → * Inventory[WarehouseID]
+-- DimDate[Date]           1 → * Orders[OrderDate]  (active)
+-- DimDate[Date]           1 → * PurchaseOrders[OrderDate]  (inactive, USERELATIONSHIP)

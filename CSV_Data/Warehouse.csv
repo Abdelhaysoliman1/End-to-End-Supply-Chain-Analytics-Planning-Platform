@@ -1,0 +1,21 @@
+WarehouseID,WarehouseName,Region,CapacityUnits,OperatingCostPerMonth
+WH001,Warehouse_Cairo1,Giza,204405,399006.98
+WH002,Warehouse_Cairo2,Luxor,138295,263923.03
+WH003,Warehouse_Alex1,Mansoura,236683,325255.69
+WH004,Warehouse_Giza1,Mansoura,97941,166905.13
+WH005,Warehouse_Mansoura1,Tanta,159903,341040.87
+WH006,Warehouse_Tanta1,Sharm El-Sheikh,88875,265279.74
+WH007,Warehouse_Aswan1,Luxor,178975,293947.32
+WH008,Warehouse_Luxor1,Hurghada,193770,153050.77
+WH009,Warehouse_Ismailia1,Tanta,146500,242023.44
+WH010,Warehouse_Hurghada1,Cairo,111826,271912.94
+WH011,Warehouse_Cairo3,Mansoura,212480,256183.14
+WH012,Warehouse_Alex2,Aswan,174628,370317.8
+WH013,Warehouse_Giza2,Aswan,269493,364395.43
+WH014,Warehouse_6October1,Hurghada,128845,389844.42
+WH015,Warehouse_Suez1,Ismailia,150965,283599.8
+WH016,Warehouse_Damietta1,Tanta,196205,390169.95
+WH017,Warehouse_ElMinya1,Tanta,170853,341367.3
+WH018,Warehouse_Assiut1,Aswan,254818,144791.25
+WH019,Warehouse_SharmElSheikh1,Aswan,217198,199602.48
+WH020,Warehouse_Zagazig1,Giza,83043,133437.35
